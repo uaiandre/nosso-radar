@@ -23,6 +23,7 @@ export interface RadarMapBounds {
 export interface RadarMapProps {
   places: Place[];
   profiles: Profile[];
+  avatarUrl?: (userId: string) => string | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onPick?: (lat: number, lng: number) => void;
@@ -111,6 +112,7 @@ interface Pin {
   lat: number;
   lng: number;
   initials: string;
+  avatarUrl: string | null;
   author: string;
   tone: 'pink' | 'peach';
   selected: boolean;
@@ -308,6 +310,16 @@ function fillPin(el: HTMLButtonElement, p: Pin): void {
   portrait.className = `radar-portrait radar-portrait-${p.tone}`;
   portrait.setAttribute('aria-hidden', 'true');
   portrait.textContent = p.initials;
+    if (p.avatarUrl?.startsWith('blob:')) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
+    img.addEventListener('error', () => {
+      portrait.textContent = p.initials;
+    }, { once: true });
+    img.src = p.avatarUrl;
+    portrait.replaceChildren(img);
+  }
   const badge = document.createElement('span');
   badge.className = p.type === 'casa' ? 'radar-home-badge' : 'radar-type-badge';
   badge.dataset.type = p.type;
@@ -321,7 +333,7 @@ function fillPin(el: HTMLButtonElement, p: Pin): void {
   el.style.zIndex = p.selected ? '3' : '';
 }
 
-export function RadarMap({ places, profiles, selectedId, onSelect, onPick, picking, onBounds, region }: RadarMapProps) {
+export function RadarMap({ places, profiles, avatarUrl, selectedId, onSelect, onPick, picking, onBounds, region }: RadarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const libRef = useRef<MapLib | null>(null);
@@ -366,13 +378,14 @@ export function RadarMap({ places, profiles, selectedId, onSelect, onPick, picki
         lat: p.lat as number,
         lng: p.lng as number,
         initials: initials(author?.name ?? ''),
+        avatarUrl: avatarUrl ?.(p.author_id) ?? null,
         author: author?.name ?? '',
         tone: author?.tone ?? 'pink',
         selected: p.id === selectedId,
       });
     }
     return out;
-  }, [places, profiles, selectedId]);
+  }, [places, profiles, selectedId, avatarUrl]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -594,7 +607,7 @@ export function RadarMap({ places, profiles, selectedId, onSelect, onPick, picki
             entry = { el, marker: new lib.Marker({ element: el, anchor: 'bottom' }), key: '', added: false };
             pinEntries.current.set(p.id, entry);
           }
-          const key = [p.title, p.author, p.initials, p.tone, p.selected, p.type].join('\u0000');
+          const key = [p.title, p.author, p.initials, p.tone, p.selected, p.type, p.avatarUrl].join('\u0000');
           if (entry.key !== key) {
             fillPin(entry.el, p);
             entry.key = key;
