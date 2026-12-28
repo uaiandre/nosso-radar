@@ -1,0 +1,10 @@
+# Local id for the Supabase CLI only; the real project is chosen with `supabase link` (not done).
+project_id = "nosso-radar"
+
+[functions.avatar]
+enabled = true
+# Gateway rejects requests without a valid user JWT (HS256 or asymmetric signing keys).
+# Kept on: the function is only called by signed-in users via supabase.functions.invoke.
+# The handler still calls auth.getUser, because the gateway also admits publishable/secret keys on Authorization.
+verify_jwt = true
+entrypoint = "./functions/avatar/index.ts"
