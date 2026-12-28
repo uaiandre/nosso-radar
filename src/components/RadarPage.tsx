@@ -255,7 +255,7 @@ export function RadarPage(props: RadarPageProps) {
         <div ref={sceneRef} className={`radar-scene${selected && !picking ? ' has-selection' : ''}`}>
           <div className="radar-canvas">
             <div className="radar-map-host" role="region" aria-label="Mapa navegável">
-              <RadarMap places={mapPlaces} profiles={snapshot.profiles} selectedId={selectedId} picking={!!picking}
+              <RadarMap places={mapPlaces} profiles={snapshot.profiles} avatarUrl={avatarUrl} selectedId={selectedId} picking={!!picking}
                 onSelect={(id) => { if (!picking) selectPlace(id); }} onPick={acceptPoint} onBounds={setBounds} region={region} />
             </div>
             <div className="map-mark-tools">
