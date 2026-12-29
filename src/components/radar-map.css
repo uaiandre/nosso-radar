@@ -91,10 +91,20 @@
 .radar-map .radar-type-badge[data-type=cinema],
 .radar-map .radar-type-badge[data-type=teatro],
 .radar-map .radar-type-badge[data-type=museu] { background: #ffc2d4; }
-.radar-map .radar-type-badge[data-type=viagem] { background: #b9d6f2; }
+.radar-map .radar-type-badge[data-type=viagem],
+.radar-map .radar-type-badge[data-type=hospedagem] { background: #b9d6f2; }
+.radar-map .radar-type-badge[data-type=multiuso] { background: #e4c6f0; }
+
+/* Active events at this place. Small peach dot on the top-right, distinct from the large pink cluster disc that counts places. */
+.radar-map .radar-event-count {
+  position: absolute; top: -4px; right: -4px; z-index: 2; min-width: 22px; height: 22px; padding: 0 5px;
+  display: grid; place-items: center; border: 2px solid var(--radar-night); border-radius: 999px;
+  background: var(--radar-peach); color: var(--radar-night); font: 700 12px/1 Barlow, sans-serif; pointer-events: none;
+}
 
 @media (forced-colors: active) {
   .radar-map .radar-home-badge,
   .radar-map .radar-type-badge,
+  .radar-map .radar-event-count,
   .radar-map .radar-portrait { border-color: CanvasText; background: Canvas; color: CanvasText; forced-color-adjust: none; }
 }

@@ -275,6 +275,18 @@ describe('saveEntity update', () => {
     expect(eqs(c)).toEqual({ id: ID, version: 3, group_id: G });
   });
 
+  it('selects and releases the same reminder without copying its author', async () => {
+    const f = fakeClient(() => ({ data: { id: ID, version: 4 }, error: null }));
+    const api = createRadarApi(() => f.client);
+    await api.saveEntity('shopping_items', { trip_event_id: OTHER, author_id: P, event_id: OTHER }, original, identity);
+    expect(op(f.calls[0], 'update')[0][1]).toEqual({ trip_event_id: OTHER });
+    expect(eqs(f.calls[0])).toEqual({ id: ID, version: 3, group_id: G });
+    expect(op(f.calls[0], 'insert')).toEqual([]);
+    await api.saveEntity('shopping_items', { trip_event_id: null }, original, identity);
+    expect(op(f.calls[1], 'update')[0][1]).toEqual({ trip_event_id: null });
+    expect(String(op(f.calls[1], 'select')[0][1])).toContain('trip_event_id');
+  });
+
   it('adds owner filter for gifts and never moves comments between events', async () => {
     const f = fakeClient(() => ({ data: { id: ID, version: 4 }, error: null }));
     const api = createRadarApi(() => f.client);

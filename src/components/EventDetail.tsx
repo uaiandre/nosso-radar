@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { EventComment, PageProps, RadarEvent, ShoppingItem, UUID } from '../lib/types';
-import EventEditor, { definitionFor, eventEstimate, purchaseModes } from './EventEditor';
+import { availableReminder, isMarketTrip, itemBelongsToEvent, marketSelection } from '../lib/market';
+import EventEditor, { ACTIVITIES_KEY, definitionFor, eventEstimate, optionalListHidden, parseActivities, purchaseModes } from './EventEditor';
 import {
   AuthorLine, ConfirmAction, DELETE_FAILED, Icon, RadarDialog, SAVE_FAILED, formatDate, formatInstantSP, placeReference,
   profileName, typeLabel, type AvatarUrl,
@@ -69,8 +70,11 @@ function listPlaceholder(kind: string) {
 
 interface Undo { id: UUID; bought: boolean; version: number; expect: boolean }
 
+const isTripSelection = (item: ShoppingItem, eventId: UUID) => item.trip_event_id === eventId && item.event_id !== eventId;
+
 function ItemRow({ item, props, onStatus }: { item: ShoppingItem; props: EventDetailProps; onStatus: (text: string, undo?: Undo) => void }) {
   const { snapshot, busy, onSave, onDelete, onError } = props;
+  const selected = isTripSelection(item, props.event.id);
   const [editing, setEditing] = useState<ShoppingItem | null>(null);
   const [name, setName] = useState(item.name);
   const [qty, setQty] = useState(item.qty);
@@ -101,6 +105,17 @@ function ItemRow({ item, props, onStatus }: { item: ShoppingItem; props: EventDe
     } catch (err) { setError(SAVE_FAILED); onError(err); } finally { setPending(false); }
   }
 
+  async function release() {
+    setPending(true);
+    try {
+      await onSave('shopping_items', { trip_event_id: null }, latest());
+      onStatus(`Tirado desta ida: ${item.name}. O lembrete continua na lista do Mercado.`);
+    } catch (err) {
+      onStatus('Não foi possível tirar o item desta ida. Nada mudou.');
+      onError(err);
+    } finally { setPending(false); }
+  }
+
   if (editing) {
     return (
       <li className="shop-row editing">
@@ -122,14 +137,16 @@ function ItemRow({ item, props, onStatus }: { item: ShoppingItem; props: EventDe
         aria-label={`${item.bought ? 'Recolocar na lista' : 'Marcar comprado'}: ${item.name}`} onClick={toggle}>{item.bought ? '✓' : ''}</button>
       <div className="shop-text">
         <strong className={item.bought ? 'bought' : ''}>{item.name}</strong>
-        <small>{[item.qty, item.note, item.bought ? 'comprado' : 'falta'].filter(Boolean).join(' · ')}</small>
+        <small>{[item.qty, item.note, item.bought ? 'comprado' : 'falta', `pedido por ${profileName(snapshot, item.author_id)}`, selected ? 'lembrete do Mercado' : ''].filter(Boolean).join(' · ')}</small>
       </div>
       <div className="row-actions">
         <button type="button" className="text-button" aria-label={`Editar ${item.name}`} onClick={() => { setName(item.name); setQty(item.qty); setEditing(item); }}>Editar</button>
-        <ConfirmAction label="Excluir" confirmLabel="Excluir item" disabled={busy} question={`Excluir “${item.name}” da lista?`}
-          onConfirm={async () => {
-            try { await onDelete('shopping_items', latest()); onStatus('Item excluído.'); return true; } catch (err) { onStatus(DELETE_FAILED); onError(err); return false; }
-          }} />
+        {selected
+          ? <button type="button" className="text-button" disabled={pending || busy} aria-label={`Tirar ${item.name} desta ida, sem excluir o lembrete`} onClick={release}>Tirar da ida</button>
+          : <ConfirmAction label="Excluir" confirmLabel="Excluir item" disabled={busy} question={`Excluir “${item.name}” da lista?`}
+              onConfirm={async () => {
+                try { await onDelete('shopping_items', latest()); onStatus('Item excluído.'); return true; } catch (err) { onStatus(DELETE_FAILED); onError(err); return false; }
+              }} />}
       </div>
     </li>
   );
@@ -142,25 +159,41 @@ function EventShopping({ event, props }: { event: RadarEvent; props: EventDetail
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<{ text: string; undo?: Undo } | null>(null);
+  const [pickPending, setPickPending] = useState<UUID | null>(null);
   const def = definitionFor(event.kind);
+  const items = snapshot.items.filter((i) => itemBelongsToEvent(i, event.id));
   if (def.noList) return null;
-  const items = snapshot.items.filter((i) => i.event_id === event.id);
+  const reminders = event.kind === 'mercado' && event.has_list
+    ? snapshot.items.filter(availableReminder).sort((a, b) => a.created_at.localeCompare(b.created_at))
+    : [];
+  const canPick = isMarketTrip(event);
   const missing = items.filter((i) => !i.bought);
   const bought = items.filter((i) => i.bought);
   const onStatus = (text: string, undo?: Undo) => setStatus({ text, undo });
 
   if (!event.has_list) {
     return (
-      <section className="event-shopping" aria-labelledby="event-shopping-title">
-        <h3 id="event-shopping-title">LISTA DE COMPRAS</h3>
+      <details className="event-shopping ux-options">
+        <summary>{optionalListHidden(event.kind) ? 'Lista de preparação (opcional)' : 'Lista do evento (opcional)'}</summary>
         <p className="small muted">Este evento não tem lista{items.length ? ` ativa (${items.length} ${items.length === 1 ? 'item guardado' : 'itens guardados'})` : ''}. Ative só se precisar.</p>
         {error && <p className="form-error" role="alert">{error}</p>}
         <button type="button" className="secondary" disabled={pending || busy} onClick={async () => {
           setPending(true); setError('');
           try { await onSave('events', { has_list: true }, event); } catch (err) { setError(SAVE_FAILED); onError(err); } finally { setPending(false); }
         }}>{pending ? 'Salvando…' : 'Ativar lista para este evento'}</button>
-      </section>
+        {event.kind === 'mercado' && items.length > 0 && <ul className="shop-group">{items.map((item) => <ItemRow key={item.id} item={item} props={props} onStatus={onStatus} />)}</ul>}
+        {status && <p className="notice" role="status">{status.text}</p>}
+      </details>
     );
+  }
+
+  async function pick(item: ShoppingItem) {
+    setPickPending(item.id); setError('');
+    try {
+      const target = snapshot.items.find((i) => i.id === item.id) ?? item;
+      await onSave('shopping_items', marketSelection(target, event), target);
+      setStatus({ text: `Separado para esta ida: ${item.name}. Continua sendo o mesmo lembrete.` });
+    } catch (err) { setError('Não foi possível separar este lembrete. Ele continua na lista do Mercado.'); onError(err); } finally { setPickPending(null); }
   }
 
   async function add(e: FormEvent) {
@@ -194,6 +227,31 @@ function EventShopping({ event, props }: { event: RadarEvent; props: EventDetail
         <p className="eyebrow list-group-label">COMPRADOS ({bought.length})</p>
         <ul className="shop-group">{bought.map((i) => <ItemRow key={i.id} item={i} props={props} onStatus={onStatus} />)}</ul>
       </>}
+      {event.kind === 'mercado' && (
+        <details className="ux-options">
+          <summary>Separar lembretes do Mercado ({reminders.length})</summary>
+          {!canPick
+            ? <p className="small muted">Só uma ida ativa (não arquivada nem Fizemos) pode receber lembretes.</p>
+            : reminders.length
+              ? <ul className="shop-group">
+                  {reminders.map((r) => (
+                    <li key={r.id} className="shop-row">
+                      <div className="shop-text">
+                        <strong>{r.name}</strong>
+                        <small>{[r.qty, `pedido por ${profileName(snapshot, r.author_id)}`].filter(Boolean).join(' · ')}</small>
+                      </div>
+                      <div className="row-actions">
+                        <button type="button" className="secondary" disabled={busy || pickPending !== null} aria-label={`Separar ${r.name} para esta ida`} onClick={() => pick(r)}>
+                          {pickPending === r.id ? 'Salvando…' : 'Separar'}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              : <p className="small muted">Nenhum lembrete do Mercado livre. Lembretes já em outra ida ou comprados não aparecem.</p>}
+          <p className="small muted">Separar não copia nem muda o lembrete; “Tirar da ida” devolve para a lista do Mercado.</p>
+        </details>
+      )}
       {status && (
         <p className="notice" role="status">
           {status.text}{' '}
@@ -310,6 +368,8 @@ export function EventDetail(props: EventDetailProps) {
   const interested = interestedIn(snapshot, event.id);
   const done = event.status === 'Fizemos';
   const nicheFields = def.fields.filter(([key]) => event.niche?.[key]);
+  const activities = parseActivities(event.niche?.[ACTIVITIES_KEY]);
+  const tripSelections = snapshot.items.filter((i) => isTripSelection(i, event.id)).length;
 
   async function change(values: Record<string, unknown>, success: string) {
     setPending(true); setMessage('');
@@ -376,12 +436,11 @@ export function EventDetail(props: EventDetailProps) {
             </>}
       </div>
       <p className="small muted">O estado só muda quando alguém toca aqui. Data, Topo e comentários não mudam nada sozinhos.</p>
-      {def.fields.length > 0 && (
+      {(activities.length > 0 || nicheFields.length > 0) && (
         <section className="event-niche">
           <h3>{def.heading}</h3>
-          {nicheFields.length
-            ? nicheFields.map((f) => <p key={f[0]}><strong>{f[1]}:</strong> {event.niche[f[0]]}</p>)
-            : <p className="small muted">Detalhes ainda em aberto.</p>}
+          {activities.length > 0 && <p><strong>Atividades:</strong> {activities.join(' · ')}</p>}
+          {nicheFields.map((f) => <p key={f[0]}><strong>{f[1]}:</strong> {event.niche[f[0]]}</p>)}
         </section>
       )}
       <EventShopping event={event} props={{ ...props, event }} />
@@ -395,7 +454,7 @@ export function EventDetail(props: EventDetailProps) {
           </button>
         </div>
         <ConfirmAction label="Excluir evento" confirmLabel="Excluir definitivamente" disabled={busy || pending}
-          question={`Excluir “${event.title}”? A conversa e a lista deste evento deixam de existir com ele. Não dá para desfazer. Se quiser só tirar do radar, use Arquivar.`}
+          question={`Excluir “${event.title}”? A conversa e a lista deste evento deixam de existir com ele.${tripSelections ? ` ${tripSelections === 1 ? 'O lembrete separado do Mercado volta' : `Os ${tripSelections} lembretes separados do Mercado voltam`} para a lista do Mercado.` : ''} Não dá para desfazer. Se quiser só tirar do radar, use Arquivar.`}
           onConfirm={async () => {
             try { await onDelete('events', event); onClose(); return true; }
             catch (err) { setMessage(DELETE_FAILED); onError(err); return false; }

@@ -22,7 +22,7 @@ export interface RadarEvent extends Versioned {
 export interface Interest { group_id: UUID; event_id: UUID; user_id: UUID; created_at: string; }
 export interface PlaceSeen { group_id: UUID; place_id: UUID; user_id: UUID; created_at: string; }
 export interface ShoppingItem extends Versioned {
-  author_id: UUID; event_id: UUID | null; legacy_id: number | null; name: string; qty: string;
+  author_id: UUID; event_id: UUID | null; trip_event_id?: UUID | null; legacy_id: number | null; name: string; qty: string;
   note: string; category: ShoppingCategory; bought: boolean;
 }
 export interface EventComment extends Versioned { event_id: UUID; author_id: UUID; text: string; }

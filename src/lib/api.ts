@@ -108,7 +108,7 @@ export const MUTABLE_FIELDS: Record<EntityName, readonly string[]> = {
   places: ['title', 'type', 'description', 'categories', 'cuisine', 'vegan', 'address', 'lat', 'lng', 'cost', 'cost_kind'],
   events: ['place_id', 'title', 'expected_for', 'kind', 'category', 'art', 'description', 'destination', 'status',
     'date', 'time', 'cost', 'cost_kind', 'person_costs', 'niche', 'has_list', 'purchase_mode', 'archived'],
-  shopping_items: ['name', 'qty', 'note', 'category', 'bought'],
+  shopping_items: ['name', 'qty', 'note', 'category', 'bought', 'trip_event_id'],
   event_comments: ['text'],
   gifts: ['recipient', 'idea', 'occasion', 'url', 'note'],
   special_dates: ['title', 'day', 'month', 'start_year'],

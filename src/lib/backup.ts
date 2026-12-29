@@ -14,7 +14,7 @@ const FIELDS = {
   events: [...VERSIONED, 'author_id', 'legacy_id', 'place_id', 'title', 'expected_for', 'kind', 'category', 'art', 'description', 'destination', 'status', 'previous_status', 'date', 'time', 'cost', 'cost_kind', 'person_costs', 'niche', 'has_list', 'purchase_mode', 'archived', 'completed_at', 'completed_by'],
   interests: ['group_id', 'event_id', 'user_id', 'created_at'],
   seen: ['group_id', 'place_id', 'user_id', 'created_at'],
-  items: [...VERSIONED, 'author_id', 'event_id', 'legacy_id', 'name', 'qty', 'note', 'category', 'bought'],
+  items: [...VERSIONED, 'author_id', 'event_id', 'trip_event_id', 'legacy_id', 'name', 'qty', 'note', 'category', 'bought'],
   comments: [...VERSIONED, 'event_id', 'author_id', 'text'],
   gifts: [...VERSIONED, 'owner_id', 'recipient', 'idea', 'occasion', 'url', 'note'],
   dates: [...VERSIONED, 'author_id', 'title', 'day', 'month', 'start_year'],

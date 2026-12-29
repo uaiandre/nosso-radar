@@ -491,3 +491,37 @@
     min-width: 0;
   }
 }
+
+/* Shared lists keep their own rhythm, without an always-open wall of forms. */
+.sec-disclosure { border-bottom: 1px solid var(--sec-line, var(--line)); min-width: 0; }
+.sec-disclosure > summary { min-height: 52px; padding: 15px 0; color: var(--sec-cream, var(--cream)); cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.sec-disclosure > summary::marker { color: var(--sec-peach, var(--peach)); }
+.sec-disclosure > summary small { color: var(--sec-muted, var(--muted)); font-weight: 400; margin-left: 10px; }
+.sec-disclosure > summary:focus-visible { outline: 2px solid var(--sec-peach, var(--peach)); outline-offset: 3px; }
+.sec-disclosure-body { padding: 0 0 20px; min-width: 0; }
+.sec-disclosure-body > .sec-disclosure { margin: 12px 0; }
+.sec-add-reminder { margin: 4px 0 20px; }
+.sec-add-reminder > summary { color: var(--sec-pink); }
+.sec-trip-picker { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(160px, 1fr); gap: 18px; align-items: center; margin-bottom: 4px; }
+.sec-trip-picker .field { margin-bottom: 6px; }
+.sec-category > summary { font-family: 'Barlow Condensed', Barlow, sans-serif; font-size: 25px; }
+.sec-category > summary small { font: 400 13px Barlow, sans-serif; }
+.sec-category-mercado > summary { color: var(--sec-pink); }
+.sec-category-casa > summary { color: var(--sec-peach); }
+.sec-category-carro > summary { color: var(--sec-green); }
+.sec-trip { margin: 8px 0; }
+.sec-trip > summary { color: var(--sec-peach); }
+.sec-shop-row { padding-block: 16px; }
+.sec-shop-row .sec-row-actions { justify-content: flex-end; }
+@media (max-width: 600px) {
+  .sec-trip-picker { grid-template-columns: minmax(0,1fr); gap: 0; }
+  .sec-shop-row .sec-row-actions { flex-basis: 100%; justify-content: flex-start; padding-left: 42px; gap: 2px; }
+  .sec-shop-row .sec-row-actions .secondary { padding: 8px 12px; }
+  .sec-disclosure > summary small { display: inline-block; }
+}
+
+.sec-disclosure.sec-card > summary { padding-top: 0; }
+.sec-disclosure.sec-card > .sec-disclosure-body { padding-bottom: 0; }
+.sec-gifts-layout .sec-form > .sec-disclosure, .sec-gifts-layout .sec-form > .sec-error, .sec-gifts-layout .sec-form > .sec-row-actions { grid-column: 1 / -1; }
+.sec-stalled { border-left: 2px solid var(--sec-peach); padding: 4px 0 4px 16px; margin-top: 24px; }
+.sec-stalled > h3 { font-size: 24px; }

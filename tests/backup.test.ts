@@ -52,6 +52,12 @@ describe('export de backup', () => {
     for (const s of ['eyJ', 'eu@example.com', 'sb_secret', 'avatar', '/sign/', 'evil', 'invite_secret', 'access_token', 'service_key']) expect(text).not.toContain(s);
     expect(buildBackup(snapshot(), ME, now).data.profiles).toEqual([{user_id: ME, display_name: 'Eu'}, {user_id: PARTNER, display_name: 'Par'}]);
   });
+  it('preserva a seleção e autoria no backup', () => {
+    const s = snapshot();
+    s.items = [{...v, id: 'reminder', author_id: PARTNER, event_id: null, trip_event_id: 'trip', legacy_id: null, name: 'Aveia', qty: '2', note: '', category: 'mercado', bought: false}];
+    expect(buildBackup(s, ME, now).data.items).toEqual(s.items);
+    expect(buildBackup(s, ME, now).data.gifts.map((g) => g.id)).toEqual(['g-mine']);
+  });
   it('não altera o snapshot', () => {
     const s = snapshot();
     const before = JSON.stringify(s);

@@ -120,16 +120,17 @@ const P1 = uuid(1);
     ['lat sem lng', `insert into public.places (title,type,lat) values ('x','casa',-23.5)`],
     ['lat fora', `insert into public.places (title,type,lat,lng) values ('x','casa',100,10)`],
     ['tipo inválido', `insert into public.places (title,type) values ('x','foguete')`],
-    ['custo em parque', `insert into public.places (title,type,cost) values ('x','parque',10)`],
+    // Metadata de outro tipo e agora permitida para preservar dados em mudanca de tipo.
     ['custo negativo', `insert into public.places (title,type,cost) values ('x','bar',-1)`],
-    ['culinária em mercado', `insert into public.places (title,type,cuisine) values ('x','mercado','italiana')`],
     ['culinária inválida', `insert into public.places (title,type,cuisine) values ('x','restaurante','marciana')`],
-    ['vegano em parque', `insert into public.places (title,type,vegan) values ('x','parque','yes')`],
     ['cost_kind individual em lugar', `insert into public.places (title,type,cost_kind) values ('x','bar','individual')`],
     ['título vazio', `insert into public.places (title,type) values ('  ','casa')`],
     ['categoria repetida', `insert into public.places (title,type,categories) values ('x','casa',array['a','a'])`],
   ];
   for (const [n, sql] of bad) check(`lugar: ${n} rejeitado`, (await err('a1', sql)) === '23514', n);
+  check('lugar: custo em parque preservavel', (await err('a1', `insert into public.places (title,type,cost) values ('x','parque',10)`)) === null);
+  check('lugar: culinária em mercado preservavel', (await err('a1', `insert into public.places (title,type,cuisine) values ('x','mercado','italiana')`)) === null);
+  check('lugar: vegano em parque preservavel', (await err('a1', `insert into public.places (title,type,vegan) values ('x','parque','yes')`)) === null);
   check('lugar válido com coords/culinária/vegano/custo', (await err('a1', `insert into public.places (title,type,lat,lng,cuisine,vegan,cost,cost_kind,categories) values ('x','restaurante',-23.55,-46.63,'japonesa','yes',80,'total',array['Comer'])`)) === null);
   check('mercado com vegano ok', (await err('a1', `insert into public.places (title,type,vegan) values ('x','mercado','no')`)) === null);
 }
@@ -312,7 +313,8 @@ const G1 = uuid(40);
   check('import: legacy repetido no lote', (await codeOf('a1', GA, [item(6, U.a1), item(6, U.a1)])) === '22023');
   check('import: legacy_id não-inteiro', (await codeOf('a1', GA, [item(1.5, U.a1)])) === '22023');
   check('import: número como texto negado', (await codeOf('a1', GA, [item(7, U.a1, { lat: '-23', lng: '-46' })])) === '22023');
-  check('import: constraints da tabela valem', (await codeOf('a1', GA, [item(8, U.a1, { type: 'parque' })])) === '23514');
+  check('import: metadados preservados ao trocar tipo', (await codeOf('a1', GA, [item(8, U.a1, { type: 'parque' })])) === null);
+  check('import: constraints de domínio valem', (await codeOf('a1', GA, [item(18, U.a1, { cost: -1 })])) === '23514');
   check('import: lat sem lng negado', (await codeOf('a1', GA, [item(9, U.a1, { lng: null })])) === '23514');
   check('import: depois do import, autor segue imutável', (await err('a1', `update public.places set author_id=$1 where legacy_id=2`, [U.a1])) === '42501');
   check('import: B não vê importados', (await rows('b1', `select 1 from public.places where legacy_id is not null`)).length === 0);

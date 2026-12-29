@@ -1,0 +1,12 @@
+.pet-art { display:block; flex:none; max-width:none; border-radius:50%; object-fit:cover; background:#2b2440; box-shadow:0 0 0 2px #171326, 0 0 0 3px #ff92b155; user-select:none; pointer-events:none; }
+.pet-trio { display:flex; align-items:center; margin:0 0 18px; }
+.pet-trio .pet-art + .pet-art { margin-left:-10px; }
+.pet-trio .pet-art:nth-child(2) { box-shadow:0 0 0 2px #171326, 0 0 0 3px #ffc28c66; }
+.pet-heading { display:flex; align-items:center; gap:12px; min-width:0; }
+.pet-heading > h3 { min-width:0; }
+.place-title-row { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.place-title-row > h3 { min-width:0; flex:1; }
+.place-title-row > .pet-art { margin-top:14px; }
+.pet-note { display:flex; align-items:center; gap:14px; margin:12px 0; }
+.pet-note > p { margin:0; min-width:0; }
+.pet-note .pet-art { opacity:.92; }

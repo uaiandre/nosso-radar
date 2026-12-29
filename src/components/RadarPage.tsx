@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { normalizeCategories, placeGroups, placeGroupsFor, placeMatchesQuery, sameCategory, type PlaceGroup } from '../lib/categories';
 import type { PageProps, Place, RadarEvent, UUID } from '../lib/types';
 import RadarMap, { type RadarMapBounds } from './RadarMap';
 import EventDetail, { CarinhoBadge, TopoButton, expectation, interestedIn } from './EventDetail';
@@ -8,6 +9,7 @@ import PlaceEditor, {
   placeReference, placeTypes, profileName, typeLabel, veganLabel, veganOptions, type AvatarUrl, type PlaceDraft,
 } from './PlaceEditor';
 import './radar.css';
+import { PetArt, petFor } from './Pets';
 
 export type RadarPageProps = PageProps & {
   focusEventId?: string | null;
@@ -35,6 +37,8 @@ export function RadarPage(props: RadarPageProps) {
   const { snapshot, userId, busy, onSave, onDelete, onError, onSeen, onInterest, focusEventId, onFocusHandled, focusPlaceId, onPlaceFocusHandled, avatarUrl } = props;
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [region, setRegion] = useState('sp');
+  const [query, setQuery] = useState('');
+  const [group, setGroup] = useState<PlaceGroup | ''>('');
   const [bounds, setBounds] = useState<RadarMapBounds | null>(null);
   const [selectedId, setSelectedId] = useState<UUID | null>(null);
   const [detailId, setDetailId] = useState<UUID | null>(null);
@@ -71,7 +75,7 @@ export function RadarPage(props: RadarPageProps) {
   useEffect(() => { if (detailId && !detail) setDetailId(null); }, [detailId, detail]);
   useEffect(() => { if (selectedId && !selected) setSelectedId(null); }, [selectedId, selected]);
 
-  const filterKey = JSON.stringify(filters);
+  const filterKey = JSON.stringify([filters, query, group]);
   useEffect(() => setShowAllPlaces(false), [filterKey]);
 
   useEffect(() => {
@@ -81,16 +85,26 @@ export function RadarPage(props: RadarPageProps) {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const categories = useMemo(() => [...new Set(places.flatMap((p) => p.categories))].sort((a, b) => a.localeCompare(b, 'pt-BR')), [places]);
+  const categories = useMemo(() => normalizeCategories(places.flatMap((p) => p.categories)).sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })), [places]);
+  const eventCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const e of events) if (e.place_id && isActive(e)) counts[e.place_id] = (counts[e.place_id] ?? 0) + 1;
+    return counts;
+  }, [events]);
   const typeFiltered = places.filter((p) =>
     (!filters.type || p.type === filters.type)
-    && (!filters.category || p.categories.includes(filters.category))
+    && (!filters.category || p.categories.some((c) => sameCategory(c, filters.category)))
     && (!filters.cuisine || p.cuisine === filters.cuisine)
     && (!filters.vegan || (foodTypes.includes(p.type) && p.vegan === filters.vegan)));
-  const listed = filters.area && bounds ? typeFiltered.filter((p) => inBounds(p, bounds)) : typeFiltered;
+  const inArea = filters.area && bounds ? typeFiltered.filter((p) => inBounds(p, bounds)) : typeFiltered;
+  const searched = inArea.filter((p) => placeMatchesQuery(p, query, typeLabel(p.type)));
+  const groupCount = (g: PlaceGroup) => searched.filter((p) => placeGroupsFor(p).includes(g)).length;
+  const listed = group ? searched.filter((p) => placeGroupsFor(p).includes(group)) : searched;
   const visiblePlaces = showAllPlaces ? listed : listed.slice(0, 5);
   const mapPlaces = typeFiltered.filter(hasPoint);
-  const filtering = !!(filters.type || filters.category || filters.cuisine || filters.vegan || filters.area);
+  const activeFilters = [filters.type, filters.category, filters.cuisine, filters.vegan, filters.area].filter(Boolean).length;
+  const filtering = activeFilters > 0;
+  const listFiltering = filtering || !!query.trim() || !!group;
 
   const linked = events.filter((e) => isActive(e) && e.place_id && findPlace(e.place_id));
   const homeEvents = showAllEvents ? linked : linked.slice(0, 3);
@@ -109,7 +123,7 @@ export function RadarPage(props: RadarPageProps) {
   function selectPlace(id: UUID, opts: { resetFilters?: boolean; scroll?: boolean } = {}) {
     const place = findPlace(id);
     if (!place) return;
-    if (opts.resetFilters) setFilters(emptyFilters);
+    if (opts.resetFilters) { setFilters(emptyFilters); setQuery(''); setGroup(''); }
     setSelectedId(place.id);
     void markSeen(place);
     requestAnimationFrame(() => {
@@ -145,7 +159,7 @@ export function RadarPage(props: RadarPageProps) {
 
   function finish(message: string) { setDialog(null); setStatus(message); }
 
-  const eventCount = (placeId: UUID) => events.filter((e) => e.place_id === placeId && isActive(e)).length;
+  const eventCount = (placeId: UUID) => eventCounts[placeId] ?? 0;
 
   return (
     <div className="radar-root">
@@ -174,11 +188,15 @@ export function RadarPage(props: RadarPageProps) {
               return (
                 <li key={e.id}>
                   <article className="home-event-row">
+                    <Avatar snapshot={snapshot} userId={e.author_id} avatarUrl={avatarUrl} />
                     <div className="home-event-main">
                       <button type="button" className="home-event-open" onClick={() => openDetail(e.id)}>{e.title}</button>
-                      <span className="home-event-place">{place.title}</span>
-                      <span className="home-event-date">{formatDate(e.date)}{e.time ? ` · ${e.time.slice(0, 5)}` : ''} · {e.status}</span>
+                      <span className="home-event-sub">
+                        <span className="home-event-place">{place.title}</span>
+                        <span className="home-event-date">Ideia de {profileName(snapshot, e.author_id)} · {formatDate(e.date)}{e.time ? ` · ${e.time.slice(0, 5)}` : ''}</span>
+                      </span>
                     </div>
+                    <span className="home-event-status">{e.status}</span>
                     <div className="home-event-actions">
                       <CarinhoBadge snapshot={snapshot} eventId={e.id} />
                       <TopoButton event={e} userId={userId} snapshot={snapshot} onInterest={onInterest} onError={onError} className="topo mini-topo" busy={busy} />
@@ -213,50 +231,52 @@ export function RadarPage(props: RadarPageProps) {
           <div><span className="eyebrow">SÃO PAULO & ARREDORES</span><h3>O PRÓXIMO PONTO DE ENCONTRO.</h3></div>
           <a className="text-button list-jump" href="#place-list">Ver em lista</a>
         </div>
-        <p className="small muted map-privacy">Mapa público, precisa de internet. O provedor recebe seu IP e a região vista, nunca os textos ou avatares daqui.</p>
-        <div className="place-filters">
-          <label>Região do mapa
-            <select value={region} onChange={(e) => setRegion(e.target.value)}>
-              {regions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
-          <label>Tipo de lugar
-            <select value={filters.type} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value }))}>
-              <option value="">Todos os tipos</option>
-              {placeTypes.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
-          <label>Categoria
-            <select value={filters.category} onChange={(e) => setFilters((f) => ({ ...f, category: e.target.value }))}>
-              <option value="">Todas</option>
-              {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </label>
-          <label>Culinária
-            <select value={filters.cuisine} onChange={(e) => setFilters((f) => ({ ...f, cuisine: e.target.value }))}>
-              <option value="">Todas as culinárias</option>
-              {cuisines.slice(1).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
-          <label>Opção vegana
-            <select value={filters.vegan} onChange={(e) => setFilters((f) => ({ ...f, vegan: e.target.value }))}>
-              <option value="">Todas</option>
-              {veganOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
-          <label className="filter-check">
-            <input type="checkbox" checked={filters.area} onChange={(e) => setFilters((f) => ({ ...f, area: e.target.checked }))} />
-            Só a área vista no mapa
-          </label>
-          {filtering && <button type="button" className="text-button" onClick={() => setFilters(emptyFilters)}>Limpar filtros</button>}
-        </div>
+        <details className="radar-filters">
+          <summary>Filtros do mapa{activeFilters ? <span className="filter-count">{activeFilters} {activeFilters === 1 ? 'ativo' : 'ativos'}</span> : null}</summary>
+          <div className="place-filters">
+            <label>Região do mapa
+              <select value={region} onChange={(e) => setRegion(e.target.value)}>
+                {regions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <label>Tipo de lugar
+              <select value={filters.type} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value }))}>
+                <option value="">Todos os tipos</option>
+                {placeTypes.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
+            <label>Categoria
+              <select value={filters.category} onChange={(e) => setFilters((f) => ({ ...f, category: e.target.value }))}>
+                <option value="">Todas</option>
+                {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+            <label>Culinária
+              <select value={filters.cuisine} onChange={(e) => setFilters((f) => ({ ...f, cuisine: e.target.value }))}>
+                <option value="">Todas as culinárias</option>
+                {cuisines.slice(1).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
+            <label>Opção vegana
+              <select value={filters.vegan} onChange={(e) => setFilters((f) => ({ ...f, vegan: e.target.value }))}>
+                <option value="">Todas</option>
+                {veganOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
+            <label className="filter-check">
+              <input type="checkbox" checked={filters.area} onChange={(e) => setFilters((f) => ({ ...f, area: e.target.checked }))} />
+              Só a área vista no mapa
+            </label>
+            {filtering && <button type="button" className="text-button" onClick={() => setFilters(emptyFilters)}>Limpar filtros</button>}
+          </div>
+        </details>
         {filters.area && !bounds && <p className="small muted">A área vista aparece quando o mapa carregar. Até lá a lista ignora este filtro.</p>}
 
         <div ref={sceneRef} className={`radar-scene${selected && !picking ? ' has-selection' : ''}`}>
           <div className="radar-canvas">
             <div className="radar-map-host" role="region" aria-label="Mapa navegável">
               <RadarMap places={mapPlaces} profiles={snapshot.profiles} avatarUrl={avatarUrl} selectedId={selectedId} picking={!!picking}
-                onSelect={(id) => { if (!picking) selectPlace(id); }} onPick={acceptPoint} onBounds={setBounds} region={region} />
+                onSelect={(id) => { if (!picking) selectPlace(id); }} onPick={acceptPoint} onBounds={setBounds} region={region} eventCounts={eventCounts} />
             </div>
             <div className="map-mark-tools">
               {picking
@@ -275,9 +295,27 @@ export function RadarPage(props: RadarPageProps) {
           )}
         </div>
 
+        <details className="radar-help">
+          <summary>Sobre o mapa e privacidade</summary>
+          <p className="small muted">Mapa público, precisa de internet. O provedor recebe seu IP e a região vista, nunca os textos ou avatares daqui.</p>
+          <p className="small muted">O número no marcador conta eventos ativos do lugar; o círculo rosa grande agrupa lugares próximos. A lista funciona mesmo sem o mapa.</p>
+        </details>
         <div className="place-list-head">
-          <h3>OS NOSSOS LUGARES</h3>
-          <span className="muted small">{listed.length > 5 && !showAllPlaces ? `5 de ${listed.length} lugares` : `${listed.length} ${listed.length === 1 ? 'lugar' : 'lugares'}`}</span>
+          <div className="pet-heading"><PetArt pet="saturno" size={40} /><h3>OS NOSSOS LUGARES</h3></div>
+          <span className="muted small" aria-live="polite">{listed.length > 5 && !showAllPlaces ? `5 de ${listed.length} lugares` : `${listed.length} ${listed.length === 1 ? 'lugar' : 'lugares'}`}</span>
+        </div>
+        <div className="place-list-tools">
+          <label className="place-search">Buscar lugar
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Nome, categoria ou tipo" />
+          </label>
+          <div className="place-groups" role="group" aria-label="Grupos de lugares">
+            <button type="button" aria-pressed={group === ''} onClick={() => setGroup('')}>Todos</button>
+            {placeGroups.map(([g, label]) => (
+              <button key={g} type="button" aria-pressed={group === g} onClick={() => setGroup(group === g ? '' : g)}>
+                {label}<span className="group-count">{groupCount(g)}</span>
+              </button>
+            ))}
+          </div>
         </div>
         <div className="place-list" id="place-list" tabIndex={-1}>
           {listed.length
@@ -291,7 +329,7 @@ export function RadarPage(props: RadarPageProps) {
                     <Avatar snapshot={snapshot} userId={p.author_id} avatarUrl={avatarUrl} />
                     <span>
                       <strong>{p.title}</strong>
-                      <small><span className="place-type" data-type={p.type}>{typeLabel(p.type)}</span>{p.categories.length ? ` · ${p.categories.join(' · ')}` : ''}{reference ? ` · ${reference}` : ''}</small>
+                      <small><span className="place-type" data-type={p.type}>{typeLabel(p.type)}</span>{p.categories.length ? ` · ${normalizeCategories(p.categories).join(' · ')}` : ''}{reference ? ` · ${reference}` : ''}</small>
                       <small>{food ? `${food} · ` : ''}{count} {count === 1 ? 'evento ativo' : 'eventos ativos'} · {hasPoint(p) ? 'Ponto no mapa' : 'Sem ponto no mapa'}</small>
                     </span>
                     <Icon name="pin" />
@@ -299,19 +337,18 @@ export function RadarPage(props: RadarPageProps) {
                 );
               })
             : <div className="empty radar-empty"><h3>{places.length ? 'NENHUM LUGAR NESTE FILTRO.' : 'A CIDADE ESTÁ CHEIA DE POSSIBILIDADES.'}</h3>
-                <p>{places.length ? 'Experimente outro tipo, categoria ou área do mapa.' : 'Guarde uma casa, um café, um mercado ou um passeio. Sem marcar data agora.'}</p></div>}
+                <p>{places.length ? 'Tente outra busca, grupo ou filtro.' : 'Guarde uma casa, um café ou um passeio. Sem marcar data.'}</p></div>}
           {listed.length > 5 && (
             <button type="button" className="text-button place-list-toggle" aria-expanded={showAllPlaces} aria-controls="place-list" onClick={() => setShowAllPlaces((v) => !v)}>
               {showAllPlaces ? 'Recolher' : `Ver todos (${listed.length})`}
             </button>
           )}
-          {filtering && <p className="small muted">Filtros ativos. Ideias sem lugar continuam logo abaixo.</p>}
-          <p className="small muted list-offline-note">A lista e as fichas continuam funcionando mesmo se o mapa não carregar.</p>
+          {listFiltering && <p className="small muted">Ideias sem lugar continuam logo abaixo.</p>}
         </div>
       </section>
 
       <section id="free-ideas" className="unplaced-events" aria-labelledby="free-ideas-title">
-        <div className="heading-row"><div><h2 id="free-ideas-title">IDEIAS SEM LUGAR</h2><p>Viagens, vontades livres e eventos que ainda não têm endereço.</p></div></div>
+        <div className="heading-row"><div><h2 id="free-ideas-title">IDEIAS SEM LUGAR</h2><p>Viagens e vontades ainda sem endereço.</p></div></div>
         {freeIdeas.length
           ? <div className="plan-grid">{freeIdeas.map((e) => <EventCard key={e.id} event={e} props={props} onOpen={() => openDetail(e.id)} />)}</div>
           : <div className="empty radar-empty"><h3>{events.length ? 'TODA IDEIA JÁ TEM LUGAR.' : 'O PRIMEIRO EVENTO É DE VOCÊS.'}</h3><p>Uma vontade já vale. Crie uma ideia sem lugar ou guarde um lugar no mapa.</p></div>}
@@ -419,7 +456,7 @@ function PlaceSheet({ place, props, sheetRef, onClose, onOpenEvent, onNewEvent, 
       <li key={e.id}>
         <article className={`mini-event${finished ? ' done' : ''}`} data-status={e.status}>
           <h4 className="mini-event-title"><button type="button" className="mini-event-open" onClick={() => onOpenEvent(e.id)}>{e.title}</button></h4>
-          <p className="mini-event-meta">{finished ? `Fizemos · ${e.completed_at ? new Date(e.completed_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : ''}` : `${formatDate(e.date)}${e.time ? ` · ${e.time.slice(0, 5)}` : ''} · ${e.status}`}</p>
+          <p className="mini-event-meta">Ideia de {profileName(snapshot, e.author_id)} · {finished ? `Fizemos · ${e.completed_at ? new Date(e.completed_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : ''}` : `${formatDate(e.date)}${e.time ? ` · ${e.time.slice(0, 5)}` : ''} · ${e.status}`}</p>
           {estimate && <p className="event-budget">{estimate}</p>}
           <CarinhoBadge snapshot={snapshot} eventId={e.id} />
           <p className="mini-event-interest small muted">{who.length ? `Topo: ${who.map((id) => profileName(snapshot, id)).join(' e ')}` : 'Ninguém marcou Topo ainda'}</p>
@@ -437,15 +474,15 @@ function PlaceSheet({ place, props, sheetRef, onClose, onOpenEvent, onNewEvent, 
         <button type="button" className="icon-button" aria-label="Fechar detalhes do lugar" onClick={onClose}>×</button>
       </div>
       <AuthorLine snapshot={snapshot} userId={place.author_id} label="Lugar adicionado por" avatarUrl={avatarUrl} />
-      <h3>{place.title}</h3>
+      <div className="place-title-row"><h3>{place.title}</h3><PetArt pet={petFor(place.id)} size={44} /></div>
       <div className="place-tags">
         <span className="place-type tag" data-type={place.type}>{typeLabel(place.type)}</span>
-        {place.categories.map((c) => <span key={c} className="tag">{c}</span>)}
+        {normalizeCategories(place.categories).map((c) => <span key={c} className="tag">{c}</span>)}
         {food && place.cuisine && <span className="tag">{cuisineLabel(place.cuisine)}</span>}
         {food && <span className="tag vegan-tag" data-vegan={place.vegan}>{veganLabel(place)}</span>}
       </div>
       {place.description && <p className="place-description">{place.description}</p>}
-      {reference && <><p className="place-price">{reference}</p><p className="small muted">Valor de referência digitado à mão, não verificado. Não é orçamento.</p></>}
+      {reference && <><p className="place-price">{reference}</p><p className="small muted">Digitado por vocês, não verificado.</p></>}
       {place.address && <p className="place-address"><Icon name="pin" />{place.address}</p>}
       {!hasPoint(place) && <p className="small muted">Sem ponto no mapa. Edite o lugar para escolher um.</p>}
       <div className="place-actions">
@@ -453,11 +490,10 @@ function PlaceSheet({ place, props, sheetRef, onClose, onOpenEvent, onNewEvent, 
       </div>
       <section className="place-events" aria-labelledby="place-events-title">
         <h4 id="place-events-title" className="eyebrow">EVENTOS NESTE LUGAR</h4>
-        <p className="small muted">Topo pertence a cada evento, sem alterar a data ou o estado.</p>
         <p className="eyebrow">ATIVOS ({active.length})</p>
-        {active.length ? <ul className="event-list">{active.map(mini)}</ul> : <p className="small muted">Nenhum evento ativo aqui. Que tal criar um?</p>}
+        {active.length ? <ul className="event-list">{active.map(mini)}</ul> : <p className="small muted">Nenhum evento ativo aqui.</p>}
         <p className="eyebrow">CONCLUÍDOS ({done.length})</p>
-        {done.length ? <ul className="event-list">{done.map(mini)}</ul> : <p className="small muted">Nenhum evento concluído aqui ainda.</p>}
+        {done.length ? <ul className="event-list">{done.map(mini)}</ul> : <p className="small muted">Nenhum ainda.</p>}
       </section>
       <div className="place-actions">
         {link && <>

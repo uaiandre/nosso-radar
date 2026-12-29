@@ -30,6 +30,7 @@ export interface RadarMapProps {
   picking: boolean;
   onBounds?: (b: RadarMapBounds) => void;
   region?: string;
+  eventCounts?: Readonly<Record<string, number>>;
 }
 
 interface View {
@@ -100,6 +101,8 @@ const PLACE_TYPES = {
   viagem: { label: 'Viagem', icon: ico(['rect', 4, 8, 16, 12, 2], ['path', 'M9 8V5h6v3M9 12v4M15 12v4']) },
   saude: { label: 'Saúde', icon: ico(['path', 'M9 3h6v6h6v6h-6v6H9v-6H3V9h6z']) },
   servico: { label: 'Serviço', icon: ico(['path', 'M15 4a5 5 0 0 0-4 7l-7 7 2 2 7-7a5 5 0 0 0 7-4l-3 1-2-2z']) },
+  multiuso: { label: 'Multiuso', icon: ico(['rect', 4, 4, 7, 7, 1], ['rect', 13, 4, 7, 7, 1], ['rect', 4, 13, 7, 7, 1], ['rect', 13, 13, 7, 7, 1]) },
+  hospedagem: { label: 'Hospedagem', icon: ico(['path', 'M3 19V6M3 15h18v4M21 15v-3a3 3 0 0 0-3-3h-7v6'], ['circle', 7, 11, 2]) },
   museu: { label: 'Museu', icon: ico(['path', 'M3 9l9-5 9 5M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18']) },
   outro: { label: 'Outro lugar', icon: ico(['path', 'M12 21s7-6 7-12A7 7 0 0 0 5 9c0 6 7 12 7 12z'], ['circle', 12, 9, 2.5]) },
 } as const;
@@ -116,6 +119,7 @@ interface Pin {
   author: string;
   tone: 'pink' | 'peach';
   selected: boolean;
+  events: number;
 }
 
 interface PinEntry {
@@ -310,13 +314,11 @@ function fillPin(el: HTMLButtonElement, p: Pin): void {
   portrait.className = `radar-portrait radar-portrait-${p.tone}`;
   portrait.setAttribute('aria-hidden', 'true');
   portrait.textContent = p.initials;
-    if (p.avatarUrl?.startsWith('blob:')) {
+  if (p.avatarUrl?.startsWith('blob:')) {
     const img = document.createElement('img');
     img.alt = '';
     img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
-    img.addEventListener('error', () => {
-      portrait.textContent = p.initials;
-    }, { once: true });
+    img.addEventListener('error', () => { portrait.textContent = p.initials; }, { once: true });
     img.src = p.avatarUrl;
     portrait.replaceChildren(img);
   }
@@ -326,14 +328,22 @@ function fillPin(el: HTMLButtonElement, p: Pin): void {
   badge.setAttribute('aria-hidden', 'true');
   badge.appendChild(buildIcon(p.type));
   el.append(portrait, badge);
+  if (p.events > 0) {
+    const count = document.createElement('span');
+    count.className = 'radar-event-count';
+    count.setAttribute('aria-hidden', 'true');
+    count.textContent = p.events > 9 ? '9+' : String(p.events);
+    el.append(count);
+  }
   el.dataset.placeType = p.type;
-  el.setAttribute('aria-label', `Abrir lugar: ${p.title}, tipo ${PLACE_TYPES[p.type].label}${p.author ? `, adicionado por ${p.author}` : ''}`);
+  const events = p.events > 0 ? `, ${p.events} ${p.events === 1 ? 'evento ativo' : 'eventos ativos'}` : '';
+  el.setAttribute('aria-label', `Abrir lugar: ${p.title}, tipo ${PLACE_TYPES[p.type].label}${p.author ? `, adicionado por ${p.author}` : ''}${events}`);
   el.setAttribute('aria-pressed', String(p.selected));
   el.classList.toggle('selected', p.selected);
   el.style.zIndex = p.selected ? '3' : '';
 }
 
-export function RadarMap({ places, profiles, avatarUrl, selectedId, onSelect, onPick, picking, onBounds, region }: RadarMapProps) {
+export function RadarMap({ places, profiles, avatarUrl, selectedId, onSelect, onPick, picking, onBounds, region, eventCounts }: RadarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const libRef = useRef<MapLib | null>(null);
@@ -378,14 +388,15 @@ export function RadarMap({ places, profiles, avatarUrl, selectedId, onSelect, on
         lat: p.lat as number,
         lng: p.lng as number,
         initials: initials(author?.name ?? ''),
-        avatarUrl: avatarUrl ?.(p.author_id) ?? null,
+        avatarUrl: avatarUrl?.(p.author_id) ?? null,
         author: author?.name ?? '',
         tone: author?.tone ?? 'pink',
         selected: p.id === selectedId,
+        events: Math.max(0, Math.floor(Number(eventCounts?.[p.id]) || 0)),
       });
     }
     return out;
-  }, [places, profiles, selectedId, avatarUrl]);
+  }, [places, profiles, selectedId, avatarUrl, eventCounts]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -607,7 +618,7 @@ export function RadarMap({ places, profiles, avatarUrl, selectedId, onSelect, on
             entry = { el, marker: new lib.Marker({ element: el, anchor: 'bottom' }), key: '', added: false };
             pinEntries.current.set(p.id, entry);
           }
-          const key = [p.title, p.author, p.initials, p.tone, p.selected, p.type, p.avatarUrl].join('\u0000');
+          const key = [p.title, p.author, p.initials, p.tone, p.selected, p.type, p.avatarUrl, p.events].join('\u0000');
           if (entry.key !== key) {
             fillPin(entry.el, p);
             entry.key = key;
@@ -630,6 +641,7 @@ export function RadarMap({ places, profiles, avatarUrl, selectedId, onSelect, on
           el.className = 'radar-cluster';
           el.textContent = String(g.length);
           el.setAttribute('aria-label', `${g.length} lugares próximos agrupados. Aproximar para ver cada um`);
+          el.title = `${g.length} lugares próximos`;
           el.style.zIndex = '2';
           const created: ClusterEntry = { el, marker: new lib.Marker({ element: el, anchor: 'center' }), members: g };
           el.addEventListener('click', (e) => {

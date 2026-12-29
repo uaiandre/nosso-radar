@@ -2,6 +2,7 @@ import { FormEvent, useMemo, useState } from 'react';
 import type { PageProps, RadarEvent, SpecialDate } from '../lib/types';
 import { dateLabel, specialDateInYear, todaySP } from '../lib/domain';
 import './secondary.css';
+import { PetNote } from './Pets';
 
 type Props = PageProps & { onOpenEvent: (id: string) => void };
 
@@ -46,6 +47,7 @@ export function CalendarPage({ snapshot, userId, busy, onSave, onDelete, onError
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
   const currentYear = Number(today.slice(0, 4));
   const locked = busy || pending;
 
@@ -97,6 +99,8 @@ export function CalendarPage({ snapshot, userId, busy, onSave, onDelete, onError
     setFormError(null);
     setDraft({ title: sd.title, day: String(sd.day), month: String(sd.month), start_year: sd.start_year ? String(sd.start_year) : '' });
   };
+
+  const nextSpecial = upcomingSpecials.find(({ when }) => when);
 
   const resetForm = () => {
     setEditing(null);
@@ -246,70 +250,76 @@ export function CalendarPage({ snapshot, userId, busy, onSave, onDelete, onError
       <section className="sec-card sec-specials" aria-labelledby="sec-specials-title">
         <h2 id="sec-specials-title" className="sec-label">DATAS ESPECIAIS DO CASAL</h2>
         <p className="sec-small muted">
-          Compartilhadas entre vocês dois e repetidas todo ano no calendário. Elas não criam eventos, não viram Combinado e não marcam Topo!.
-          Quem nasceu ou começou em 29/02 aparece em 28/02 nos anos que não são bissextos.
+          {nextSpecial?.when ? `Próxima: ${nextSpecial.sd.title} em ${dateLabel(nextSpecial.when)}. ` : ''}
+          Compartilhadas entre vocês dois e repetidas todo ano. Não criam eventos, não viram Combinado e não marcam Topo!.
         </p>
 
-        {upcomingSpecials.length > 0 ? (
-          <ul className="sec-list">
-            {upcomingSpecials.map(({ sd, when }) => (
-              <li key={sd.id} className="sec-row">
-                <div className="sec-row-text">
-                  <strong>{sd.title}</strong>
-                  <small>
-                    {pad(sd.day)}/{pad(sd.month)} todo ano{sd.start_year ? ` · desde ${sd.start_year}` : ''}
-                    {when ? ` · próxima: ${dateLabel(when)}` : ''}
-                    {when && sd.month === 2 && sd.day === 29 && when.endsWith('-02-28') ? ' (28/02, ano não bissexto)' : ''}
-                  </small>
-                </div>
-                <div className="sec-row-actions">
-                  <button type="button" className="secondary sec-touch" onClick={() => startEdit(sd)} disabled={locked} aria-label={`Editar ${sd.title}`}>Editar</button>
-                  {confirmDelete === sd.id ? (
-                    <>
-                      <button type="button" className="secondary sec-touch sec-danger" onClick={() => remove(sd)} disabled={locked}>Confirmar exclusão</button>
-                      <button type="button" className="text-button sec-touch" onClick={() => setConfirmDelete(null)}>Cancelar</button>
-                    </>
-                  ) : (
-                    <button type="button" className="text-button sec-touch" onClick={() => setConfirmDelete(sd.id)} disabled={locked} aria-label={`Excluir ${sd.title}`}>Excluir</button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">Nenhuma data especial cadastrada ainda. Vocês escolhem quais datas guardar.</p>
-        )}
+        <details className="sec-disclosure" open={manageOpen} onToggle={(e) => setManageOpen(e.currentTarget.open)}>
+          <summary>Gerenciar datas especiais <small>{snapshot.dates.length === 1 ? '1 data' : `${snapshot.dates.length} datas`}</small></summary>
+          <div className="sec-disclosure-body">
+            <p className="sec-small muted">Quem nasceu ou começou em 29/02 aparece em 28/02 nos anos que não são bissextos.</p>
+            {upcomingSpecials.length > 0 ? (
+              <ul className="sec-list">
+                {upcomingSpecials.map(({ sd, when }) => (
+                  <li key={sd.id} className="sec-row">
+                    <div className="sec-row-text">
+                      <strong>{sd.title}</strong>
+                      <small>
+                        {pad(sd.day)}/{pad(sd.month)} todo ano{sd.start_year ? ` · desde ${sd.start_year}` : ''}
+                        {when ? ` · próxima: ${dateLabel(when)}` : ''}
+                        {when && sd.month === 2 && sd.day === 29 && when.endsWith('-02-28') ? ' (28/02, ano não bissexto)' : ''}
+                      </small>
+                    </div>
+                    <div className="sec-row-actions">
+                      <button type="button" className="secondary sec-touch" onClick={() => startEdit(sd)} disabled={locked} aria-label={`Editar ${sd.title}`}>Editar</button>
+                      {confirmDelete === sd.id ? (
+                        <>
+                          <button type="button" className="secondary sec-touch sec-danger" onClick={() => remove(sd)} disabled={locked}>Confirmar exclusão</button>
+                          <button type="button" className="text-button sec-touch" onClick={() => setConfirmDelete(null)}>Cancelar</button>
+                        </>
+                      ) : (
+                        <button type="button" className="text-button sec-touch" onClick={() => setConfirmDelete(sd.id)} disabled={locked} aria-label={`Excluir ${sd.title}`}>Excluir</button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <PetNote pet="saturno"><p className="muted">Nenhuma data especial cadastrada ainda. Vocês escolhem quais datas guardar.</p></PetNote>
+            )}
 
-        <form className="form-grid sec-form" onSubmit={submit} noValidate aria-labelledby="sec-special-form-title">
-          <h3 id="sec-special-form-title">{editing ? `Editar “${editing.title}”` : 'Nova data especial'}</h3>
-          <label className="field">
-            Nome da data
-            <input value={draft.title} maxLength={120} required onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder="Ex.: dia em que nos conhecemos" />
-          </label>
-          <div className="sec-form-pair">
-            <label className="field">
-              Dia
-              <input type="number" inputMode="numeric" min={1} max={31} required value={draft.day} onChange={(e) => setDraft({ ...draft, day: e.target.value })} />
-            </label>
-            <label className="field">
-              Mês
-              <select required value={draft.month} onChange={(e) => setDraft({ ...draft, month: e.target.value })}>
-                <option value="">Escolha</option>
-                {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
-              </select>
-            </label>
+            <form className="form-grid sec-form" onSubmit={submit} noValidate aria-labelledby="sec-special-form-title">
+              <h3 id="sec-special-form-title">{editing ? `Editar “${editing.title}”` : 'Nova data especial'}</h3>
+              <label className="field">
+                Nome da data
+                <input value={draft.title} maxLength={120} required onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder="Ex.: dia em que nos conhecemos" />
+              </label>
+              <div className="sec-form-pair">
+                <label className="field">
+                  Dia
+                  <input type="number" inputMode="numeric" min={1} max={31} required value={draft.day} onChange={(e) => setDraft({ ...draft, day: e.target.value })} />
+                </label>
+                <label className="field">
+                  Mês
+                  <select required value={draft.month} onChange={(e) => setDraft({ ...draft, month: e.target.value })}>
+                    <option value="">Escolha</option>
+                    {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+                  </select>
+                </label>
+              </div>
+              <label className="field">
+                Ano inicial (opcional)
+                <input type="number" inputMode="numeric" min={1900} max={currentYear} value={draft.start_year} onChange={(e) => setDraft({ ...draft, start_year: e.target.value })} aria-describedby="sec-start-year-hint" />
+              </label>
+              <p id="sec-start-year-hint" className="sec-small muted">Com ano inicial, a data só aparece a partir dele.</p>
+              {formError && <p className="sec-error" role="alert">{formError}</p>}
+              <div className="sec-row-actions">
+                <button type="submit" className="button primary sec-touch" disabled={locked}>{pending ? 'Salvando…' : editing ? 'Salvar alterações' : 'Adicionar data especial'}</button>
+                {editing && <button type="button" className="text-button sec-touch" onClick={resetForm}>Cancelar edição</button>}
+              </div>
+            </form>
           </div>
-          <label className="field">
-            Ano inicial (opcional)
-            <input type="number" inputMode="numeric" min={1900} max={currentYear} value={draft.start_year} onChange={(e) => setDraft({ ...draft, start_year: e.target.value })} aria-describedby="sec-start-year-hint" />
-          </label>
-          <p id="sec-start-year-hint" className="sec-small muted">Com ano inicial, a data só aparece a partir dele.</p>
-          {formError && <p className="sec-error" role="alert">{formError}</p>}
-          <div className="sec-row-actions">
-            <button type="submit" className="button primary sec-touch" disabled={locked}>{pending ? 'Salvando…' : editing ? 'Salvar alterações' : 'Adicionar data especial'}</button>
-            {editing && <button type="button" className="text-button sec-touch" onClick={resetForm}>Cancelar edição</button>}
-          </div>
-        </form>
+        </details>
       </section>
     </div>
   );

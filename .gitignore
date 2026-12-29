@@ -9,3 +9,7 @@ test-results/
 .private/
 .supabase/
 tests/browser-report.json
+
+tests/browser-ux-report.json
+tests/ux-screenshots/
+tests/validation-ux-report.json

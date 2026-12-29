@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { PageProps, RadarEvent } from '../lib/types';
 import { dateLabel } from '../lib/domain';
 import './secondary.css';
+import { PetNote } from './Pets';
 
 type Props = PageProps & { onOpenEvent: (id: string) => void };
 
@@ -88,7 +89,7 @@ export function HistoryPage({ snapshot, busy, onSave, onError, onOpenEvent }: Pr
 
       <section aria-labelledby="sec-done-title">
         <h2 id="sec-done-title" className="sec-label">FIZEMOS</h2>
-        {done.length ? done.map(card) : <p className="muted">Quando marcarem um evento como Fizemos, ele aparece aqui.</p>}
+        {done.length ? done.map(card) : <PetNote pet="orion"><p className="muted">Quando marcarem um evento como Fizemos, ele aparece aqui.</p></PetNote>}
       </section>
 
       <section aria-labelledby="sec-archived-title">

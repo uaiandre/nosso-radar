@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import type { PageProps, RadarEvent, ShoppingCategory, ShoppingItem } from '../lib/types';
+import { profileName } from './PlaceEditor';
+import { availableReminder, isMarketTrip, itemBelongsToEvent, marketSelection } from '../lib/market';
 import './secondary.css';
 
 type Props = PageProps & { onOpenEvent: (id: string) => void };
@@ -25,7 +27,7 @@ function validate(d: Draft): string | null {
   if (!d.name.trim()) return 'Informe o nome do item.';
   if (d.name.trim().length > 160) return 'O nome pode ter até 160 caracteres.';
   if (d.qty.length > 40) return 'A quantidade pode ter até 40 caracteres.';
-  if (d.note.length > 500) return 'A observação pode ter até 500 caracteres.';
+  if (d.note.length > 300) return 'A observação pode ter até 300 caracteres.';
   return null;
 }
 
@@ -68,7 +70,7 @@ function ItemForm({ initial, submitLabel, disabled, showCategory, onSubmit, onCa
       </div>
       <label className="field" htmlFor={`${idPrefix}-note`}>
         Observação (opcional)
-        <input id={`${idPrefix}-note`} value={draft.note} maxLength={500} placeholder="Marca, tamanho, onde achar…" onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
+        <input id={`${idPrefix}-note`} value={draft.note} maxLength={300} placeholder="Marca, tamanho, onde achar…" onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
       </label>
       {error && <p className="sec-error" role="alert">{error}</p>}
       <div className="sec-row-actions">
@@ -80,6 +82,8 @@ function ItemForm({ initial, submitLabel, disabled, showCategory, onSubmit, onCa
 }
 
 export function ShoppingPage({ snapshot, userId, busy, onSave, onDelete, onError, onOpenEvent }: Props) {
+  const [selectedTrip, setSelectedTrip] = useState('');
+  const [status, setStatus] = useState('');
   const [boughtView, setBoughtView] = useState(false);
   const [pending, setPending] = useState(false);
   const [editing, setEditing] = useState<ShoppingItem | null>(null);
@@ -108,6 +112,7 @@ export function ShoppingPage({ snapshot, userId, busy, onSave, onDelete, onError
       return true;
     } catch (err) {
       onError(err);
+      setStatus('Não foi possível confirmar. A lista ou a ida pode ter mudado; use Atualizar e confira antes de tentar novamente.');
       return false;
     } finally {
       setPending(false);
@@ -141,13 +146,8 @@ export function ShoppingPage({ snapshot, userId, busy, onSave, onDelete, onError
     const ok = await run(() => onDelete('shopping_items', item));
     if (!ok) return;
     setConfirmDelete(null);
-    offerUndo({
-      label: `${item.name} foi excluído.`,
-      run: () => onSaveRef.current('shopping_items', {
-        name: item.name, qty: item.qty, note: item.note, category: item.category, event_id: item.event_id,
-        bought: item.bought, group_id: snapshotRef.current.group.id, author_id: userId,
-      }),
-    });
+    setUndo(null);
+    setStatus(`${item.name} foi excluído.`);
   };
 
   const doUndo = async () => {
@@ -162,12 +162,13 @@ export function ShoppingPage({ snapshot, userId, busy, onSave, onDelete, onError
       const base = editing;
       return (
         <li key={item.id} className="sec-shop-row is-editing">
+          {item.version !== base.version && <p className="notice" role="status">Este item mudou em outra sessão. Seu rascunho foi mantido; cancele e reabra para usar a versão atual.</p>}
           <ItemForm
             idPrefix={`edit-${item.id}`}
             initial={{ name: base.name, qty: base.qty, note: base.note, category: base.category }}
             submitLabel="Salvar item"
             disabled={locked}
-            showCategory={base.event_id === null}
+            showCategory={base.event_id === null && !base.trip_event_id}
             onCancel={() => setEditing(null)}
             onSubmit={async (d) => {
               const ok = await run(() => onSave('shopping_items', fields(d), base));
@@ -194,12 +195,19 @@ export function ShoppingPage({ snapshot, userId, busy, onSave, onDelete, onError
         <div className="sec-row-text">
           <strong className={item.bought ? 'sec-struck' : undefined}>{item.name}</strong>
           {detail && <small>{detail}</small>}
+          <small>Pedido por {profileName(snapshot, item.author_id)}</small>
         </div>
         <div className="sec-row-actions">
+          {availableReminder(item) && <button type="button" className="secondary sec-touch" disabled={locked || !trip}
+            aria-label={`Levar nesta ida: ${item.name}`} onClick={() => selectForTrip(item)}>Nesta ida</button>}
+          {item.trip_event_id && <button type="button" className="text-button sec-touch" disabled={locked}
+            aria-label={`Tirar da ida: ${item.name}`} onClick={async () => {
+              if (await run(() => onSave('shopping_items', { trip_event_id: null }, item))) setStatus(`${item.name} voltou aos lembretes, sem ser excluído.`);
+            }}>Tirar da ida</button>}
           <button type="button" className="text-button sec-touch" onClick={() => { setEditing(item); setConfirmDelete(null); }} disabled={locked} aria-label={`Editar ${item.name}`}>Editar</button>
           {confirmDelete === item.id ? (
             <>
-              <button type="button" className="secondary sec-touch sec-danger" onClick={() => remove(item)} disabled={locked}>Confirmar exclusão</button>
+              <button type="button" className="secondary sec-touch sec-danger" onClick={() => remove(item)} disabled={locked}>Excluir de vez</button>
               <button type="button" className="text-button sec-touch" onClick={() => setConfirmDelete(null)}>Cancelar</button>
             </>
           ) : (
@@ -212,16 +220,40 @@ export function ShoppingPage({ snapshot, userId, busy, onSave, onDelete, onError
 
   const visible = snapshot.items.filter((i) => i.bought === boughtView);
   const byName = (a: ShoppingItem, b: ShoppingItem) => a.name.localeCompare(b.name, 'pt-BR');
-  const eventIdsWithItems = new Set(snapshot.items.map((i) => i.event_id).filter(Boolean));
+  const trips = snapshot.events.filter(isMarketTrip);
+  const trip = trips.find((e) => e.id === selectedTrip) ?? (trips.length === 1 ? trips[0] : undefined);
+  const stalled = visible.filter((i) => !i.bought && i.trip_event_id && !trips.some((e) => e.id === i.trip_event_id)).sort(byName);
+  const eventIdsWithItems = new Set(snapshot.items.flatMap((i) => [i.event_id, i.trip_event_id]).filter(Boolean));
   const listEvents = snapshot.events.filter((e) => !e.archived && (e.has_list || eventIdsWithItems.has(e.id)));
   const placeTitle = (id: string | null) => snapshot.places.find((p) => p.id === id)?.title;
+  async function selectForTrip(item: ShoppingItem) {
+    if (!trip) return;
+    if (await run(() => onSave('shopping_items', marketSelection(item, trip), item))) {
+      setStatus(`${item.name} selecionado para ${trip.title}. O pedido continua sendo de ${profileName(snapshot, item.author_id)}.`);
+    }
+  }
+  const eventList = (e: RadarEvent) => {
+    const items = visible.filter((i) => itemBelongsToEvent(i, e.id) && (i.event_id === e.id || !stalled.includes(i))).sort(byName);
+    const place = placeTitle(e.place_id);
+    return <details key={e.id} className="sec-disclosure sec-trip" open={isMarketTrip(e) || undefined}>
+      <summary><span>{e.title}</span><small>{items.length} {items.length === 1 ? 'item' : 'itens'} · {e.status}</small></summary>
+      <div className="sec-disclosure-body">
+        <p className="sec-small muted">{[place ?? 'Sem lugar', PURCHASE_MODES[e.purchase_mode] ?? PURCHASE_MODES.juntos].join(' · ')}</p>
+        {items.length ? <ul className="sec-list sec-shop-list">{items.map(row)}</ul> : <p className="sec-small muted">{boughtView ? 'Nada comprado nesta ida ainda.' : 'Selecione lembretes ou acrescente algo só para esta ida.'}</p>}
+        {!boughtView && <details className="sec-disclosure sec-minor"><summary>Adicionar só nesta lista</summary>
+          <ItemForm idPrefix={`new-${e.id}`} initial={emptyDraft(e.kind === 'mercado' ? 'mercado' : 'outros')} submitLabel="Adicionar à lista" disabled={locked} showCategory={false} onSubmit={(d) => create(d, e.id)} />
+        </details>}
+        <button type="button" className="text-button sec-touch" onClick={() => onOpenEvent(e.id)}>Abrir evento ↗</button>
+      </div>
+    </details>;
+  };
 
   return (
     <div className="sec-page sec-shop-layout">
       <section className="sec-intro">
         <span className="sec-eyebrow">AS PEQUENAS COISAS TAMBÉM CONTAM</span>
         <h1>LEMBREI DA GENTE.</h1>
-        <p className="muted">O que buscar no mercado, em casa ou para o carro. Compartilhado entre vocês dois.</p>
+        <p className="muted">Lembretes compartilhados. Vocês escolhem o que levar em cada ida.</p>
       </section>
 
       <div className="sec-segments" role="group" aria-label="Mostrar itens">
@@ -237,47 +269,52 @@ export function ShoppingPage({ snapshot, userId, busy, onSave, onDelete, onError
         </div>
       )}
 
-      <section className="sec-card" aria-labelledby="sec-loose-title">
-        <h2 id="sec-loose-title" className="sec-label">ITENS AVULSOS</h2>
-        {!boughtView && (
+      {status && <p className="notice" role="status">{status}</p>}
+      <section aria-labelledby="sec-loose-title">
+        <h2 id="sec-loose-title" className="sec-label">LEMBRETES</h2>
+        {!boughtView && <details className="sec-disclosure sec-add-reminder"><summary>Adicionar lembrete</summary>
           <ItemForm idPrefix="new-loose" initial={emptyDraft()} submitLabel="Adicionar item" disabled={locked} showCategory onSubmit={(d) => create(d, null)} />
-        )}
+        </details>}
         {CATEGORIES.map((c) => {
-          const items = visible.filter((i) => i.event_id === null && i.category === c.id).sort(byName);
-          return (
-            <section key={c.id} className="sec-shop-group" aria-labelledby={`sec-cat-${c.id}`}>
-              <h3 id={`sec-cat-${c.id}`}>{c.label} <span className="muted">({items.length})</span></h3>
-              {items.length ? <ul className="sec-list sec-shop-list">{items.map(row)}</ul> : (
-                <p className="sec-small muted">{boughtView ? 'Nada comprado aqui ainda.' : 'Nada faltando aqui.'}</p>
-              )}
-            </section>
-          );
+          const items = visible.filter((i) => i.event_id === null && !i.trip_event_id && i.category === c.id).sort(byName);
+          return <details key={c.id} className={`sec-disclosure sec-category sec-category-${c.id}`} open={c.id === 'mercado' || undefined}>
+            <summary><span>{c.label}</span><small>{items.length} {items.length === 1 ? 'item' : 'itens'}</small></summary>
+            <div className="sec-disclosure-body">
+              {c.id === 'mercado' && !boughtView && <div className="sec-trip-picker">
+                <label className="field">Ida ao mercado
+                  <select value={trip?.id ?? ''} onChange={(e) => setSelectedTrip(e.target.value)}>
+                    <option value="">Escolher uma ida</option>
+                    {trips.map((e) => <option key={e.id} value={e.id}>{e.title}{e.date ? ` · ${e.date.split('-').reverse().join('/')}` : ''}</option>)}
+                  </select>
+                </label>
+                <p className="sec-small muted">{trips.length ? '“Nesta ida” seleciona o mesmo item, sem duplicar o pedido.' : 'Crie um evento Mercado no Radar e ative sua lista para organizar uma ida.'}</p>
+              </div>}
+              {items.length ? <ul className="sec-list sec-shop-list">{items.map(row)}</ul> : <p className="sec-small muted">{boughtView ? 'Nada comprado aqui ainda.' : 'Nenhum lembrete pendente aqui.'}</p>}
+            </div>
+          </details>;
         })}
+        {stalled.length > 0 && <section className="sec-stalled" aria-labelledby="sec-stalled-title">
+          <h3 id="sec-stalled-title">Ainda faltam comprar</h3>
+          <p className="sec-small muted">Estes pedidos ficaram em idas encerradas, arquivadas ou com lista desativada. Use “Tirar da ida” para escolher uma nova, sem perder quem pediu.</p>
+          <ul className="sec-list sec-shop-list">{stalled.map(row)}</ul>
+        </section>}
       </section>
 
-      <section aria-labelledby="sec-event-lists-title">
-        <h2 id="sec-event-lists-title" className="sec-label">LISTAS POR EVENTO</h2>
-        {listEvents.length === 0 && <p className="sec-small muted">Nenhum evento com lista. Ative a lista dentro de um evento, se precisar.</p>}
-        {listEvents.map((e) => {
-          const items = visible.filter((i) => i.event_id === e.id).sort(byName);
-          const place = placeTitle(e.place_id);
-          return (
-            <section key={e.id} className="sec-card sec-shop-group" aria-labelledby={`sec-ev-${e.id}`}>
-              <h3 id={`sec-ev-${e.id}`}>{e.title}</h3>
-              <p className="sec-small muted">{[place ?? 'Sem lugar', e.status, PURCHASE_MODES[e.purchase_mode] ?? PURCHASE_MODES.juntos].join(' · ')}</p>
-              {items.length ? <ul className="sec-list sec-shop-list">{items.map(row)}</ul> : (
-                <p className="sec-small muted">{boughtView ? 'Nada comprado nesta lista ainda.' : 'Nada faltando nesta lista.'}</p>
-              )}
-              {!boughtView && (
-                <ItemForm idPrefix={`new-${e.id}`} initial={emptyDraft('outros')} submitLabel="Adicionar à lista" disabled={locked} showCategory={false} onSubmit={(d) => create(d, e.id)} />
-              )}
-              <button type="button" className="text-button sec-touch" onClick={() => onOpenEvent(e.id)}>Abrir evento ↗</button>
-            </section>
-          );
-        })}
+      <section aria-labelledby="sec-market-trips-title">
+        <h2 id="sec-market-trips-title" className="sec-label">NESTA IDA AO MERCADO</h2>
+        {listEvents.filter(isMarketTrip).map(eventList)}
+        {!trips.length && <p className="sec-small muted">As idas aparecem aqui quando tiverem uma lista ativa.</p>}
       </section>
+      <details className="sec-disclosure">
+        <summary>Listas por evento e idas anteriores</summary>
+        <div className="sec-disclosure-body">
+          {listEvents.filter((e) => !isMarketTrip(e)).map(eventList)}
+          {snapshot.events.filter((e) => e.archived && eventIdsWithItems.has(e.id)).map(eventList)}
+          {!listEvents.some((e) => !isMarketTrip(e)) && !snapshot.events.some((e) => e.archived && eventIdsWithItems.has(e.id)) && <p className="sec-small muted">Listas de preparação continuam opcionais dentro de cada evento.</p>}
+        </div>
+      </details>
 
-      <p className="sec-small muted">Comprou sem querer? O aviso permite desfazer. Itens só são adicionados por vocês; nenhum pedido é feito ou enviado.</p>
+      <p className="sec-small muted">Comprou sem querer? O aviso permite desfazer. Nenhum pedido é feito ou enviado ao mercado.</p>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { categoryLabel, categorySuggestions, normalKey, normalizeCategories } from '../lib/categories';
 import { todaySP } from '../lib/domain';
 import type { EntityName, Place, Snapshot, UUID, Versioned } from '../lib/types';
 
@@ -6,7 +7,7 @@ export const placeTypes: [string, string][] = [
   ['casa', 'Casa'], ['restaurante', 'Restaurante'], ['cafe', 'Café'], ['bar', 'Bar'],
   ['mercado', 'Mercado'], ['loja', 'Loja'], ['parque', 'Parque ou passeio ao ar livre'], ['cinema', 'Cinema'],
   ['teatro', 'Teatro ou show'], ['academia', 'Academia'], ['museu', 'Museu ou exposição'], ['saude', 'Saúde'],
-  ['servico', 'Serviço ou compromisso'], ['outro', 'Outro lugar'],
+  ['servico', 'Serviço ou compromisso'], ['multiuso', 'Multiuso (shopping, SESC…)'], ['hospedagem', 'Hospedagem'], ['outro', 'Outro lugar'],
 ];
 export const priceTypes = ['restaurante', 'cafe', 'bar'];
 export const foodTypes = ['restaurante', 'cafe', 'bar', 'mercado'];
@@ -161,6 +162,8 @@ export function ConfirmAction({ label, confirmLabel, question, onConfirm, disabl
 export const SAVE_FAILED = 'Não foi possível salvar agora. Seu rascunho continua aqui; tente de novo.';
 export const DELETE_FAILED = 'Não foi possível excluir agora. Nada foi removido por esta tela; tente de novo.';
 
+const splitCategories = (text: string) => normalizeCategories(text.split(','));
+
 export interface PlaceDraft {
   title: string; type: string; description: string; categories: string; cuisine: string; vegan: Place['vegan'];
   address: string; lat: string; lng: string; cost: string; cost_kind: Place['cost_kind'];
@@ -173,7 +176,7 @@ export function placeDraftFrom(place: Place | null, point?: { lat: number; lng: 
     address: place?.address ?? '',
     lat: point ? String(point.lat) : place?.lat != null ? String(place.lat) : '',
     lng: point ? String(point.lng) : place?.lng != null ? String(place.lng) : '',
-    cost: place && priceTypes.includes(place.type) && place.cost !== null ? String(place.cost) : '',
+    cost: place?.cost !== null && place?.cost !== undefined ? String(place.cost) : '',
     cost_kind: place?.cost_kind ?? 'person',
   };
 }
@@ -199,6 +202,12 @@ export function PlaceEditor({ snapshot, userId, busy, place, initialDraft, notic
   const [saving, setSaving] = useState(false);
   const set = <K extends keyof PlaceDraft>(key: K, value: PlaceDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const [current] = useState<Place | null>(place);
+  const [categoryInput, setCategoryInput] = useState('');
+  const [costInitiallyOpen] = useState(() => initialDraft.cost.trim() !== '');
+  const chosen = splitCategories(draft.categories);
+  const suggestions = categorySuggestions(snapshot.places.flatMap((p) => p.categories));
+  const chosenKeys = new Set(chosen.map(normalKey));
+  const quickSuggestions = suggestions.filter((c) => !chosenKeys.has(normalKey(c))).slice(0, 6);
   const latest = current ? snapshot.places.find((p) => p.id === current.id) : undefined;
   const changedRemotely = !!current && !!latest && latest.version !== current.version;
   const removedRemotely = !!current && !latest;
@@ -207,6 +216,19 @@ export function PlaceEditor({ snapshot, userId, busy, place, initialDraft, notic
   const linked = current ? snapshot.events.filter((e) => e.place_id === current.id) : [];
   const titleId = 'place-editor-title';
 
+  const resolveCategory = (text: string) => {
+    const label = categoryLabel(text);
+    return suggestions.find((c) => normalKey(c) === normalKey(label)) ?? label;
+  };
+  function addCategories(text: string) {
+    const added = text.split(',').map(resolveCategory).filter(Boolean);
+    if (added.length) set('categories', normalizeCategories([...chosen, ...added]).join(', '));
+    setCategoryInput('');
+  }
+  function removeCategory(label: string) {
+    set('categories', chosen.filter((c) => normalKey(c) !== normalKey(label)).join(', '));
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     const title = draft.title.trim();
@@ -214,19 +236,20 @@ export function PlaceEditor({ snapshot, userId, busy, place, initialDraft, notic
     const latText = draft.lat.trim(), lngText = draft.lng.trim();
     const lat = latText === '' ? null : Number(latText.replace(',', '.'));
     const lng = lngText === '' ? null : Number(lngText.replace(',', '.'));
-    if ((lat === null) !== (lng === null) || (lat !== null && lng !== null && (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 85 || Math.abs(lng) > 180))) {
+    if ((lat === null) !== (lng === null) || (lat !== null && lng !== null && (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180))) {
       setError('Informe latitude e longitude válidas juntas, ou deixe as duas vazias.'); return;
     }
-    const type = placeTypes.some(([v]) => v === draft.type) ? draft.type : 'outro';
-    const cost = priceTypes.includes(type) ? parseCost(draft.cost) : null;
+    const type = placeTypes.some(([v]) => v === draft.type) || (current && draft.type === current.type) ? draft.type : 'outro';
+    // Hidden type-specific fields should not erase data from an existing place.
+    const cost = priceTypes.includes(type) ? parseCost(draft.cost) : current?.cost ?? null;
     if (Number.isNaN(cost)) { setError('Informe um preço de referência válido ou deixe em branco.'); return; }
     const values: Record<string, unknown> = {
       title: title.slice(0, 160), type, description: draft.description.trim().slice(0, 1500),
-      categories: [...new Set(draft.categories.split(',').map((s) => s.trim().slice(0, 60)).filter(Boolean))].slice(0, 20),
-      cuisine: foodTypes.includes(type) && type !== 'mercado' && cuisines.some(([v]) => v === draft.cuisine) ? draft.cuisine : '',
-      vegan: foodTypes.includes(type) ? draft.vegan : 'unknown',
+      categories: current && draft.categories === current.categories.join(', ') && !categoryInput.trim() ? current.categories : normalizeCategories([...draft.categories.split(','), ...categoryInput.split(',').map(resolveCategory)].map((s) => s.trim().slice(0, 60))).slice(0, 20),
+      cuisine: current && draft.cuisine === current.cuisine ? current.cuisine : foodTypes.includes(type) && type !== 'mercado' && cuisines.some(([v]) => v === draft.cuisine) ? draft.cuisine : '',
+      vegan: current && draft.vegan === current.vegan ? current.vegan : foodTypes.includes(type) ? draft.vegan : 'unknown',
       address: draft.address.trim().slice(0, 300), lat, lng, cost,
-      cost_kind: cost !== null && draft.cost_kind === 'total' ? 'total' : 'person',
+      cost_kind: current && (draft.cost_kind === current.cost_kind && (draft.cost === String(current.cost ?? '') || !priceTypes.includes(type))) ? current.cost_kind : cost !== null && draft.cost_kind === 'total' ? 'total' : 'person',
     };
     if (!current) { values.author_id = userId; values.group_id = snapshot.group.id; }
     setError('');
@@ -263,27 +286,53 @@ export function PlaceEditor({ snapshot, userId, busy, place, initialDraft, notic
         <button type="button" className="icon-button" aria-label="Fechar edição de lugar" onClick={onCancel}>×</button>
       </div>
       <h2 id={titleId}>{current ? 'ESSE LUGAR É A NOSSA CARA.' : 'O QUE TEM NESTE PONTO?'}</h2>
-      <p className="muted">Preencha do seu jeito. Nada é buscado automaticamente.</p>
       {notice && <p className="notice" role="status">{notice}</p>}
       <form className="radar-form" onSubmit={submit} noValidate>
         <label>Nome do lugar
           <input name="title" maxLength={160} required value={draft.title} onChange={(e) => set('title', e.target.value)} placeholder="Qual lugar entrou no radar?" />
         </label>
         <label>Tipo de lugar
-          <select name="type" value={draft.type} onChange={(e) => set('type', e.target.value)} aria-describedby="place-type-hint">
+          <select name="type" value={draft.type} onChange={(e) => set('type', e.target.value)}>
+            {current && !placeTypes.some(([v]) => v === draft.type) && <option value={draft.type}>{draft.type} (tipo existente)</option>}
             {placeTypes.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
-        <p id="place-type-hint" className="small muted">
-          {draft.type === 'casa' ? 'Dê o nome que quiser. Endereço e ponto continuam opcionais; nada usa GPS.'
-            : priced ? 'Preço de referência opcional, digitado por vocês.' : 'Preço de referência só aparece para restaurante, café ou bar.'}
-        </p>
+        <fieldset className="category-fields">
+          <legend>O que dá para fazer lá?</legend>
+          {chosen.length > 0 && (
+            <ul className="category-chips" aria-label="Categorias escolhidas">
+              {chosen.map((c) => (
+                <li key={normalKey(c)}>
+                  <span>{c}</span>
+                  <button type="button" className="chip-remove" aria-label={`Remover categoria ${c}`} onClick={() => removeCategory(c)}>×</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="category-add">
+            <label>Nova categoria
+              <input name="category-new" list="place-category-suggestions" maxLength={240} value={categoryInput} placeholder="Café, passeio…"
+                onChange={(e) => setCategoryInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addCategories(categoryInput); } }} />
+            </label>
+            <button type="button" className="secondary" disabled={!categoryInput.trim()} onClick={() => addCategories(categoryInput)}>Adicionar</button>
+          </div>
+          <datalist id="place-category-suggestions">
+            {suggestions.filter((c) => !chosenKeys.has(normalKey(c))).map((c) => <option key={normalKey(c)} value={c} />)}
+          </datalist>
+          {quickSuggestions.length > 0 && (
+            <div className="category-quick" aria-label="Sugestões">
+              {quickSuggestions.map((c) => <button key={normalKey(c)} type="button" className="chip-add" onClick={() => addCategories(c)}>+ {c}</button>)}
+            </div>
+          )}
+        </fieldset>
         {food && (
           <fieldset className="cost-fields">
             <legend>Para comer por lá</legend>
             {draft.type !== 'mercado' && (
               <label>Culinária
                 <select name="cuisine" value={draft.cuisine} onChange={(e) => set('cuisine', e.target.value)}>
+                  {current && draft.cuisine && !cuisines.some(([v]) => v === draft.cuisine) && <option value={draft.cuisine}>{draft.cuisine} (valor existente)</option>}
                   {cuisines.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
               </label>
@@ -293,18 +342,15 @@ export function PlaceEditor({ snapshot, userId, busy, place, initialDraft, notic
                 {veganOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             </label>
-            <p className="small muted">Informado por vocês, sem verificação automática. Confirmem cardápio e preparo com o lugar.</p>
+            <p className="small muted">Informado por vocês. Confirmem cardápio e preparo com o lugar.</p>
           </fieldset>
         )}
         <label>Descrição
           <textarea name="description" maxLength={1500} rows={3} value={draft.description} onChange={(e) => set('description', e.target.value)} placeholder="O que chamou a atenção?" />
         </label>
-        <label>Categorias, separadas por vírgula
-          <input name="categories" maxLength={240} value={draft.categories} onChange={(e) => set('categories', e.target.value)} placeholder="Café, passeio…" />
-        </label>
         {priced && (
-          <fieldset className="cost-fields">
-            <legend>Preço de referência (opcional)</legend>
+          <details className="radar-optional cost-optional" open={costInitiallyOpen}>
+            <summary>Preço de referência (opcional)</summary>
             <div className="form-pair">
               <label>Referência (R$)
                 <input name="cost" type="number" min={0} max={10000000} step="0.01" inputMode="decimal" value={draft.cost} onChange={(e) => set('cost', e.target.value)} />
@@ -316,18 +362,17 @@ export function PlaceEditor({ snapshot, userId, busy, place, initialDraft, notic
                 </select>
               </label>
             </div>
-            <p className="small muted">Referência manual, não verificada. Não é orçamento nem preço do evento.</p>
-          </fieldset>
+            <p className="small muted">Digitado por vocês, não verificado. Não é orçamento do evento.</p>
+          </details>
         )}
         <label>Endereço opcional
-          <input name="address" maxLength={300} value={draft.address} onChange={(e) => set('address', e.target.value)} placeholder="Digite manualmente, sem busca automática" />
+          <input name="address" maxLength={300} value={draft.address} onChange={(e) => set('address', e.target.value)} placeholder="Digite manualmente" />
         </label>
         <fieldset className="coordinate-fields">
           <legend>Ponto no mapa (opcional)</legend>
-          <p className="small muted">Coordenadas escolhidas por vocês. Não usamos GPS nem convertemos endereços.</p>
           <div className="form-pair">
             <label>Latitude
-              <input name="lat" type="number" min={-85} max={85} step="any" inputMode="decimal" value={draft.lat} onChange={(e) => set('lat', e.target.value)} />
+              <input name="lat" type="number" min={-90} max={90} step="any" inputMode="decimal" value={draft.lat} onChange={(e) => set('lat', e.target.value)} />
             </label>
             <label>Longitude
               <input name="lng" type="number" min={-180} max={180} step="any" inputMode="decimal" value={draft.lng} onChange={(e) => set('lng', e.target.value)} />
@@ -338,13 +383,17 @@ export function PlaceEditor({ snapshot, userId, busy, place, initialDraft, notic
             {(draft.lat || draft.lng) && <button type="button" className="text-button" onClick={() => setDraft((d) => ({ ...d, lat: '', lng: '' }))}>Remover ponto do mapa</button>}
           </div>
         </fieldset>
+        <details className="radar-help">
+          <summary>Privacidade e dados</summary>
+          <p className="small muted">Nada é buscado automaticamente: sem GPS e sem converter endereço em ponto. Categorias, preço e opção vegana são o que vocês digitam.</p>
+          <p className="small muted">Só fica salvo depois da confirmação do servidor. Se der erro, o rascunho continua aqui.</p>
+        </details>
         {changedRemotely && <p className="notice" role="status">Este lugar foi alterado em outra sessão depois que você abriu a edição. Ao salvar, o servidor pode recusar por conflito; seu rascunho continua aqui.</p>}
         {removedRemotely && <p className="form-error" role="alert">Este lugar foi excluído em outra sessão. Não dá para salvar esta edição.</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
         <button className="primary wide" type="submit" disabled={saving || busy || removedRemotely}>
           {saving ? 'Salvando…' : current ? 'Atualizar lugar' : 'Adicionar lugar'}
         </button>
-        <p className="small muted">Só fica salvo depois da confirmação do servidor. Se der erro, o rascunho continua aqui.</p>
       </form>
       {current && (
         <section className="danger-zone" aria-label="Excluir lugar">
